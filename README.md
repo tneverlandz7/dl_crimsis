@@ -332,6 +332,39 @@ plus `predictions_{dev,test}_<condition>.csv` and `learning_curve.png`. Suggeste
 
 **Tests:** `python -m tests.test_c1_harness` checks the masks, input blanking, row alignment, condition-based selection and the aggregation, using synthetic data only (no `env_tracker.csv` rows).
 
+## Part C1: models and training
+
+The hypothesis is that training with modality dropout improves robustness when an input is missing while retaining performance with complete inputs. All variants reuse the Part A TextCNN, the shared 512 → 256 image projection and the 128-unit MLP. Each model zeros the encoder output for a missing modality. The indicators, when included, are appended in image/text order.
+
+| Model | Training inputs | Classifier inputs |
+|---|---|---|
+| `fusion` | Complete | 556 features + 2 availability indicators |
+| `fusion_moddrop` | One modality missing with probability `p` | 556 features + 2 availability indicators |
+| `fusion_moddrop_noind` | Same training dropout probability | 556 features |
+
+Dropout chooses image and text with equal probability conditional on dropping, and never drops both. It affects training only. At evaluation all three variants use the same committed masks. The checkpoint for each seed is selected by mean validation macro-F1 across all five conditions, with patience 3.
+
+Before running any of the commands below, agree on the experiment IDs with the team. Run the validation-only search at seed 0 and select the highest five-condition validation mean, breaking an exact tie in favour of the lower `p`. The same selected probability is used for all seeds of both dropout variants. Use the Part A agreed-label TSVs and the team ResNet18 cache. Append `--device cpu` for CPU execution.
+
+```powershell
+python -m src.run_missing --model fusion_moddrop --modality-dropout 0.15 --seed 0 --run-type exploratory --exp-id C-inf-fusion-moddrop-s0-exp-01
+python -m src.run_missing --model fusion_moddrop --modality-dropout 0.30 --seed 0 --run-type exploratory --exp-id C-inf-fusion-moddrop-s0-exp-02
+python -m src.run_missing --model fusion_moddrop --modality-dropout 0.50 --seed 0 --run-type exploratory --exp-id C-inf-fusion-moddrop-s0-exp-03
+$selected = Get-ChildItem logs/C-inf-fusion-moddrop-s0-exp-0[1-3]/metrics.json | ForEach-Object {
+    Get-Content -Raw $_.FullName | ConvertFrom-Json
+} | Sort-Object @{Expression='val_macro_f1';Descending=$true}, @{Expression={$_.config.modality_dropout}} |
+    Select-Object -First 1
+$p = $selected.config.modality_dropout.ToString([Globalization.CultureInfo]::InvariantCulture)
+foreach ($seed in 0..2) {
+    python -m src.run_missing --model fusion --seed $seed --run-type final --exp-id "C-inf-fusion-s${seed}-final-01"
+    python -m src.run_missing --model fusion_moddrop --modality-dropout $p --seed $seed --run-type final --exp-id "C-inf-fusion-moddrop-s${seed}-final-01"
+    python -m src.run_missing --model fusion_moddrop_noind --modality-dropout $p --seed $seed --run-type final --exp-id "C-inf-fusion-moddrop-noind-s${seed}-final-01"
+}
+python -m src.aggregate_c1
+```
+
+Validation-only run artifacts go to `logs/<experiment-id>/`. Final per-condition metrics and predictions are saved under `results/C/informative/`, and checkpoints go to `checkpoints/<experiment-id>.pt`. Use unused experiment IDs and a fresh results directory for a repeat of the full procedure. Checkpoints include the vocabulary, model settings, class order and mask hash. Keep checkpoint binaries outside Git and share them via the team Drive. Each run appends to both `env_tracker.csv` and `env_tracker_meta.jsonl`.
+
 ## Environmental protocol
 
 > **No code is merged into `main` unless every run behind it (debug, exploratory, final and failed) is logged in `env_tracker.csv` with runtime and energy.** Never delete rows.

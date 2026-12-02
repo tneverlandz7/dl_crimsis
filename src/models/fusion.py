@@ -20,13 +20,15 @@ class FusionClassifier(nn.Module):
         image_encoder: nn.Module | None = None,
         hidden_dim: int = 128,
         dropout: float = 0.5,
+        *,
+        extra_features: int = 0,
     ):
         super().__init__()
         self.text_encoder = text_encoder
         self.image_encoder = image_encoder or ImageEncoder()
         self.hidden_dim = hidden_dim
         self.classifier = nn.Sequential(
-            nn.Linear(self.text_encoder.out_dim + self.image_encoder.out_dim, hidden_dim),
+            nn.Linear(self.text_encoder.out_dim + self.image_encoder.out_dim + extra_features, hidden_dim),
             nn.ReLU(),
             nn.Dropout(dropout),
             nn.Linear(hidden_dim, num_classes),
