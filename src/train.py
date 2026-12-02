@@ -10,6 +10,7 @@ macro-F1 with early-stopping patience 3.
 """
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import matplotlib
@@ -86,11 +87,17 @@ class TrainResult:
 
 def train_model(model: nn.Module, train_loader: DataLoader, dev_loader: DataLoader, task: str,
                 device: torch.device, lr: float = 1e-3, max_epochs: int = config.MAX_EPOCHS,
-                patience: int = config.PATIENCE, criterion: nn.Module | None = None) -> TrainResult:
+                patience: int = config.PATIENCE, criterion: nn.Module | None = None,
+                select_fn: Callable[[nn.Module], tuple[float, dict]] | None = None) -> TrainResult:
     """Train, keep the epoch with the best dev macro-F1, and restore those weights into `model`.
 
     `criterion` defaults to unweighted cross-entropy; pass a weighted loss for Part B imbalance runs.
     The logged dev loss is always unweighted cross-entropy so curves stay comparable across runs.
+
+    `select_fn(model) -> (score, extra_history_fields)` replaces dev macro-F1 as the selection score
+    (Part C1: mean validation macro-F1 over the missing-modality conditions, see src.missing.condition_selector).
+    The score is then reported as `best_val_macro_f1` and logged per epoch as `selection_score`;
+    `dev_macro_f1` in the history stays the score on `dev_loader`. Without it, behaviour is unchanged.
     """
     criterion = (criterion or nn.CrossEntropyLoss()).to(device)
     model.to(device)
@@ -113,11 +120,16 @@ def train_model(model: nn.Module, train_loader: DataLoader, dev_loader: DataLoad
 
         preds, _, logits = predict(model, dev_loader, device)
         dev = compute_metrics(y_dev, preds, task)
-        history.append({"epoch": epoch, "train_loss": loss_sum / seen, "dev_loss": F.cross_entropy(logits, y_dev).item(),
-                        "dev_macro_f1": dev["macro_f1"], "dev_accuracy": dev["accuracy"]})
+        entry = {"epoch": epoch, "train_loss": loss_sum / seen, "dev_loss": F.cross_entropy(logits, y_dev).item(),
+                 "dev_macro_f1": dev["macro_f1"], "dev_accuracy": dev["accuracy"]}
+        score = dev["macro_f1"]
+        if select_fn is not None:
+            score, extra = select_fn(model)
+            entry.update(extra, selection_score=score)
+        history.append(entry)
 
-        if dev["macro_f1"] > best_f1:
-            best_f1, best_epoch, bad_epochs = dev["macro_f1"], epoch, 0
+        if score > best_f1:
+            best_f1, best_epoch, bad_epochs = score, epoch, 0
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
         else:
             bad_epochs += 1
@@ -136,7 +148,12 @@ def plot_learning_curves(history: list[dict], path, title: str = "", selected_ep
     ax_loss.plot(epochs, [h["train_loss"] for h in history], marker="o", label="train")
     ax_loss.plot(epochs, [h["dev_loss"] for h in history], marker="o", label="validation")
     ax_loss.set(xlabel="Epoch", ylabel="Cross-entropy loss", title="Loss")
-    ax_f1.plot(epochs, [h["dev_macro_f1"] for h in history], marker="o", color="tab:green")
+    ax_f1.plot(epochs, [h["dev_macro_f1"] for h in history], marker="o", color="tab:green",
+               label="validation" if "selection_score" in history[0] else None)
+    if "selection_score" in history[0]:
+        ax_f1.plot(epochs, [h["selection_score"] for h in history], marker="s", color="tab:purple",
+                   label="selection score")
+        ax_f1.legend()
     ax_f1.set(xlabel="Epoch", ylabel="Macro-F1", title="Validation macro-F1")
     for ax in (ax_loss, ax_f1):
         ax.xaxis.set_major_locator(MaxNLocator(integer=True))

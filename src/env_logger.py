@@ -6,6 +6,9 @@ Usage in code:
         ...  # training
         run.update(examples_processed=n, epochs=e, val_macro_f1=f1)
 
+Each row also gets one JSON line in env_tracker_meta.jsonl saying how its energy was obtained
+(CodeCarbon measurement with CPU/GPU/RAM components, or the fallback estimate and its assumptions).
+
 Manual entry (runs not wrapped in EnvRun):
     python -m src.env_logger --experiment-id ... --part A --task informative --run-type debug \
         --model textcnn --runtime-s 95 --run-status completed
@@ -13,11 +16,13 @@ Manual entry (runs not wrapped in EnvRun):
 
 import argparse
 import csv
+import json
 import logging
 import os
 import platform
 import subprocess
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import psutil
@@ -61,6 +66,24 @@ def estimate_energy_kwh(runtime_s: float, uses_gpu: bool) -> float:
     gpu_w = config.GPU_POWER_W * config.GPU_UTIL if uses_gpu else 0.0
     watts = config.CPU_POWER_W * config.CPU_UTIL + gpu_w + ram_w
     return runtime_s / 3600 * watts * config.PUE / 1000
+
+
+def estimate_assumptions(uses_gpu: bool) -> dict:
+    return {
+        "cpu_power_w": config.CPU_POWER_W, "cpu_util": config.CPU_UTIL,
+        "gpu_power_w": config.GPU_POWER_W if uses_gpu else 0, "gpu_util": config.GPU_UTIL if uses_gpu else 0,
+        "ram_power_w": round(config.RAM_POWER_W_PER_GB * psutil.virtual_memory().total / 1e9, 2),
+        "pue": config.PUE,
+    }
+
+
+def meta_path_for(log_path: Path) -> Path:
+    return log_path.with_name(log_path.stem + "_meta.jsonl")
+
+
+def append_meta(meta: dict, log_path: Path = config.ENV_TRACKER) -> None:
+    with meta_path_for(log_path).open("a") as f:
+        f.write(json.dumps(meta) + "\n")
 
 
 def existing_ids(path: Path = config.ENV_TRACKER) -> set[str]:
@@ -111,6 +134,7 @@ class EnvRun:
             device=describe_device(self.device), cache_checkpoint_used=cache_checkpoint_used,
         )
         self._tracker = None
+        self._tracker_error = "" if use_codecarbon else "codecarbon disabled"
 
     def update(self, **fields) -> None:
         unknown = set(fields) - set(FIELDS)
@@ -128,25 +152,37 @@ class EnvRun:
                 self._tracker = OfflineEmissionsTracker(
                     country_iso_code=config.CODECARBON_COUNTRY, save_to_file=False,
                     log_level="error", tracking_mode="process",
+                    measure_power_secs=1,  # default 15 s is longer than most of our runs
                 )
                 self._tracker.start()
-            except Exception:
+            except Exception as e:
                 self._tracker = None
+                self._tracker_error = f"codecarbon start failed: {e!r}"
+        self._started_utc = datetime.now(timezone.utc).isoformat(timespec="seconds")
         self._start = time.perf_counter()
         return self
 
-    def _energy(self, runtime_s: float) -> float:
+    def _energy(self, runtime_s: float) -> tuple[float, dict]:
         if self._tracker is not None:
             try:
                 self._tracker.stop()
-                return float(self._tracker.final_emissions_data.energy_consumed)
-            except Exception:
-                pass
-        return estimate_energy_kwh(runtime_s, self.device.type == "cuda")
+                d = self._tracker.final_emissions_data
+                return float(d.energy_consumed), {
+                    "method": "codecarbon", "codecarbon_version": d.codecarbon_version, "measure_power_secs": 1,
+                    "tracking_mode": d.tracking_mode, "tracker_duration_s": round(d.duration, 2),
+                    "cpu_energy_kwh": d.cpu_energy, "gpu_energy_kwh": d.gpu_energy, "ram_energy_kwh": d.ram_energy,
+                    "cpu_power_w": d.cpu_power, "gpu_power_w": d.gpu_power, "ram_power_w": d.ram_power,
+                    "cpu_model": d.cpu_model, "gpu_model": d.gpu_model, "pue": d.pue,
+                }
+            except Exception as e:
+                self._tracker_error = f"codecarbon stop failed: {e!r}"
+        uses_gpu = self.device.type == "cuda"
+        return estimate_energy_kwh(runtime_s, uses_gpu), {
+            "method": "estimate", "reason": self._tracker_error, **estimate_assumptions(uses_gpu)}
 
     def __exit__(self, exc_type, exc, tb) -> bool:
         runtime_s = time.perf_counter() - self._start
-        energy_kwh = self._energy(runtime_s)
+        energy_kwh, meta = self._energy(runtime_s)
         if exc_type is KeyboardInterrupt:
             self.row["run_status"] = "interrupted"
         elif exc_type is not None:
@@ -154,6 +190,8 @@ class EnvRun:
         elif not self.row["run_status"]:
             self.row["run_status"] = "completed"
         append_row(finalise_row(self.row, runtime_s, energy_kwh), self.log_path)
+        append_meta({"experiment_id": self.row["experiment_id"], "started_utc": self._started_utc, **meta},
+                    self.log_path)
         return False
 
 
@@ -179,6 +217,9 @@ def main() -> None:
     row.update({k: v for k, v in args.items() if v != ""})
     row["device"] = row["device"] or describe_device(device)
     append_row(finalise_row(row, runtime_s, energy_kwh))
+    meta = ({"method": "manual"} if energy_arg else
+            {"method": "estimate", "reason": "manual entry", **estimate_assumptions(device.type == "cuda")})
+    append_meta({"experiment_id": row["experiment_id"], **meta})
     print(f"Logged {row['experiment_id']}: {row['energy_kwh']} kWh, {row['emissions_kgco2e']} kgCO2e")
 
 
