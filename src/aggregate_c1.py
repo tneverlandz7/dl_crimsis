@@ -27,10 +27,14 @@ from src.masks import CONDITIONS, MASKS_PATH, mask_fingerprint  # noqa: E402
 RESULTS = config.RESULTS_DIR / "C" / "informative"
 FIGURE = config.FIGURES_DIR / "C_informative_macro_f1_by_condition.png"
 
-# Fixed colour/marker per model so a model keeps its identity in every figure (validated categorical slots 1-3;
-# lines are direct-labelled and use distinct markers because slots 2-3 sit below 3:1 contrast on white).
+# Fixed colours and distinct markers keep model identities consistent across plots.
 STYLE_ORDER = ["fusion", "fusion_moddrop", "fusion_moddrop_noind"]
-COLOURS = ["#257de0", "#f47230", "#00b894"]
+DISPLAY_NAMES = {
+    "fusion": "Simple fusion",
+    "fusion_moddrop": "Modality dropout",
+    "fusion_moddrop_noind": "Dropout without indicators",
+}
+COLOURS = ["#257de0", "#b84816", "#007f6b"]
 MARKERS = ["o", "s", "^"]
 TEXT, MUTED, GRID = "#1f1f1f", "#6b6b6b", "#e6e6e6"
 
@@ -109,10 +113,7 @@ def plot(summary: pd.DataFrame, path: Path) -> None:
             highs.append((mean + std).max())
             ax.errorbar(x, mean, yerr=std, color=colour, marker=marker, markersize=8, linewidth=2,
                         capsize=3, elinewidth=1, markeredgecolor="white", markeredgewidth=1.5,
-                        label=f"{r['model']} (n={int(r['n_seeds'])})")
-            if ax is axes[1]:
-                ax.annotate(r["model"], (rates[-1] + 1.2 * (len(models) - 1) / 2, mean[-1]), xytext=(10, 0), textcoords="offset points",
-                            va="center", fontsize=9, color=TEXT)
+                        label=f"{DISPLAY_NAMES.get(r['model'], r['model'])} (n={int(r['n_seeds'])})")
         ax.set_title(title, fontsize=11, color=TEXT, loc="left")
         ax.set_xticks(rates, [f"{x}%" for x in rates])
         ax.set_xlim(-6, 56)
@@ -128,11 +129,10 @@ def plot(summary: pd.DataFrame, path: Path) -> None:
     axes[0].set_ylim(min(lows) - pad, max(highs) + pad)
     axes[0].set_ylabel("Test macro-F1 (mean ± std over seeds)", fontsize=9, color=MUTED)
     handles, labels = axes[0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="lower center", ncol=len(models), frameon=False, fontsize=9,
-               bbox_to_anchor=(0.5, -0.02))
+    fig.legend(handles, labels, loc="lower center", ncol=len(models), frameon=False, fontsize=9)
     fig.suptitle("Part C1: robustness of fusion to missing modalities (informative task)",
                  fontsize=12, color=TEXT, x=0.01, ha="left")
-    fig.tight_layout(rect=(0, 0.07, 0.9, 1))
+    fig.tight_layout(rect=(0, 0.10, 1, 1))
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=150, facecolor="white")
     plt.close(fig)

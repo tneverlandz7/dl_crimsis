@@ -365,6 +365,8 @@ python -m src.aggregate_c1
 
 Validation-only run artifacts go to `logs/<experiment-id>/`. Final per-condition metrics and predictions are saved under `results/C/informative/`, and checkpoints go to `checkpoints/<experiment-id>.pt`. Use unused experiment IDs and a fresh results directory for a repeat of the full procedure. Checkpoints include the vocabulary, model settings, class order and mask hash. Keep checkpoint binaries outside Git and share them via the team Drive. Each run appends to both `env_tracker.csv` and `env_tracker_meta.jsonl`.
 
+The recorded validation search selected `p=0.50`. See the [C1 report notes](docs/report_notes.md#part-c1--missing-modalities) for the tuning scores, final comparison and checkpoint checksums.
+
 ## Environmental protocol
 
 > **No code is merged into `main` unless every run behind it (debug, exploratory, final and failed) is logged in `env_tracker.csv` with runtime and energy.** Never delete rows.
