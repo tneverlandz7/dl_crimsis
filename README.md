@@ -30,6 +30,7 @@ Shared environment for the CrisisMMD coursework (Parts A, B and C). It provides 
 │   ├── run_fusion.py        Feature-fusion experiments (TextCNN / BiLSTM swap)
 │   ├── masks.py             Part C1 fixed missing-modality masks (generator and checker)
 │   ├── missing.py           Part C1 harness: availability indicators, per-condition evaluation, selection
+│   ├── run_missing.py       Part C1 model training, validation search and final runs
 │   ├── aggregate_c1.py      Part C1 per-condition summary and figure
 │   └── models/
 │       ├── text.py          TextCNN and BiLSTM encoders (swappable), text-only classifier
@@ -328,7 +329,7 @@ dev:  {condition: compute_metrics(...)},  test: {condition: compute_metrics(...)
 **run_record()   ->  mask_file, mask_sha256, conditions
 ```
 
-plus `predictions_{dev,test}_<condition>.csv` and `learning_curve.png`. Suggested model folders: `fusion` (baseline), `fusion_moddrop` (improved), `fusion_moddrop_noind` (ablation); other names work too. The aggregator writes `results/C/informative/summary.csv` (macro-F1 per condition, mean ± std, and the drop from `complete`), `runs.csv`, and `figures/C_informative_macro_f1_by_condition.png`.
+plus `predictions_{dev,test}_<condition>.csv` and `learning_curve.png`. Model folders are `fusion` (baseline), `fusion_moddrop` (improved) and `fusion_moddrop_noind` (ablation); other names work too. The aggregator checks that each model has seeds 0, 1 and 2 and all five dev/test conditions. It writes `results/C/informative/summary.csv` (macro-F1 per condition, mean ± std, the drop from `complete`, `cm_seed` and `cm_selected_epoch`), `runs.csv`, and `figures/C_informative_macro_f1_by_condition.png`. It also writes five test confusion matrices per model as `figures/C_informative_<model>_<condition>_cm_test_median.png`. One seed per model is chosen by median validation mean across conditions (ties use the lowest seed), then used for all five matrices.
 
 **Tests:** `python -m tests.test_c1_harness` checks the masks, input blanking, row alignment, condition-based selection and the aggregation, using synthetic data only (no `env_tracker.csv` rows).
 
@@ -366,6 +367,17 @@ python -m src.aggregate_c1
 Validation-only run artifacts go to `logs/<experiment-id>/`. Final per-condition metrics and predictions are saved under `results/C/informative/`, and checkpoints go to `checkpoints/<experiment-id>.pt`. Use unused experiment IDs and a fresh results directory for a repeat of the full procedure. Checkpoints include the vocabulary, model settings, class order and mask hash. Keep checkpoint binaries outside Git and share them via the team Drive. Each run appends to both `env_tracker.csv` and `env_tracker_meta.jsonl`.
 
 The recorded validation search selected `p=0.50`. See the [C1 report notes](docs/report_notes.md#part-c1--missing-modalities) for the tuning scores, final comparison and checkpoint checksums.
+
+**Review the integrated C1 delivery:** [handoff status](docs/c1_handoff.md), [three-seed results](results/C/informative/summary.csv) and [robustness figure](figures/C_informative_macro_f1_by_condition.png). This personal repository combines the team mask/harness with the three trained variants. The three selected checkpoint filenames and SHA-256 values are recorded in the report notes; their binaries are absent from this checkout and Drive availability has not been verified. Do not treat the checkpoint handoff as complete until the files can be downloaded and their hashes checked.
+
+To rebuild tables and figures from the saved results (no training, inference or new tracker rows):
+
+```powershell
+python -m src.aggregate_c1
+python -m src.env_report --ci-range 150 300
+```
+
+The synthetic checks are `python -m tests.test_c1_models` and `python -m tests.test_c1_harness`. They check representation zeroing, training-only modality dropout, fixed masks, selection, aggregation and confusion-matrix selection; they do not append to the environmental tracker.
 
 ## Environmental protocol
 

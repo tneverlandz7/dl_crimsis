@@ -171,6 +171,14 @@ def test_aggregate():
                 (out / "metrics.json").write_text(json.dumps(fake_run(model, seed, quality, sha)))
         runs = aggregate_c1.load_runs(results)
         assert aggregate_c1.check_masks(runs, MASKS_PATH) == []
+        assert aggregate_c1.check_runs(runs) == []
+        partial = dict(runs, fusion=runs["fusion"][:2])
+        assert aggregate_c1.check_runs(partial), "an incomplete seed comparison was accepted"
+        duplicate = dict(runs, fusion=[runs["fusion"][0]] * 3)
+        assert aggregate_c1.check_runs(duplicate), "duplicate seeds were accepted"
+        broken = json.loads(json.dumps(runs))
+        del broken["fusion"][0]["dev"]["text50"]
+        assert aggregate_c1.check_runs(broken), "an incomplete condition block was accepted"
         rows = [aggregate_c1.run_row(m, r) for m, rs in runs.items() for r in rs]
         import pandas as pd
         summary = aggregate_c1.summarise(pd.DataFrame(rows))
@@ -181,13 +189,26 @@ def test_aggregate():
         figure = Path(tmp) / "fig.png"
         aggregate_c1.plot(summary, figure)
         assert figure.stat().st_size > 10_000
+        matrices = Path(tmp) / "matrices"
+        aggregate_c1.save_confusion_matrices(runs, matrices)
+        assert len(list(matrices.glob("*_cm_test_median.png"))) == 15
 
         stale = results / "fusion" / "seed0" / "metrics.json"
         stale.write_text(json.dumps(fake_run("fusion", 0, 0.85, "0" * 64)))
         assert len(aggregate_c1.check_masks(aggregate_c1.load_runs(results), MASKS_PATH)) == 1
 
 
+def test_median_selection():
+    # Test scores must not influence which seed supplies any confusion matrix.
+    runs = [{"seed": 0, "val_macro_f1": 0.7, "test": {"complete": {"macro_f1": 1.0}}},
+            {"seed": 1, "val_macro_f1": 0.9, "test": {"complete": {"macro_f1": 0.0}}},
+            {"seed": 2, "val_macro_f1": 0.8, "test": {"complete": {"macro_f1": 0.5}}}]
+    assert aggregate_c1.median_run(runs)["seed"] == 2
+    runs[0]["val_macro_f1"] = 0.8
+    assert aggregate_c1.median_run(runs)["seed"] == 0, "validation tie must choose the lowest seed"
+
+
 if __name__ == "__main__":
-    for test in (test_masks, test_condition_tensors, test_evaluate_and_select, test_aggregate):
+    for test in (test_masks, test_condition_tensors, test_evaluate_and_select, test_aggregate, test_median_selection):
         test()
         print(f"PASS {test.__name__}")

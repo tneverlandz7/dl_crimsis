@@ -6,7 +6,7 @@ Parts A and B are complete (verified 2026-11-29: all runs recompute from their p
 |---|---|---|
 | Part A | 30 | Done |
 | Part B | 25 | Done |
-| Part C (we chose C1, missing modalities) | 15 | To do: WP1 |
+| Part C (we chose C1, missing modalities) | 15 | Experiments complete in personal review repository; checkpoint delivery and team merge pending |
 | Evaluation and error analysis | 15 | Mostly done: WP4 |
 | Reproducibility | 10 | Partly done: WP3 |
 | Communication (video) | 5 | At the end: WP5 |
@@ -49,11 +49,11 @@ Outputs follow the existing layout: `results/C/informative/<model>/seed<k>/metri
 | Package | Owner | Work |
 |---|---|---|
 | **WP1-a** masks and evaluation | Ashraya | **Done (2026-12-01)**, branch `feature/part-c-masks`: seeded mask generator, `masks/c1_masks.json`, `evaluate_conditions`, mean-over-conditions selection hook for `train_model`, per-condition aggregation and figure. Usage in the README section "Part C1: masks and evaluation harness". |
-| **WP1-b** models and runner | Ted | Indicator and zeroing logic, modality dropout, ablation flag, `src/run_missing.py`, the `p` search and final runs |
+| **WP1-b** models and runner | Ted | **Implemented and run; integrated for personal review (2026-12-07)**: indicator and zeroing logic, modality dropout, ablation, `src/run_missing.py`, three-rate validation search and 3 models × 3 final seeds. Results and condition confusion matrices are committed; selected checkpoint binaries and team merge remain pending. See [handoff status](c1_handoff.md). |
 
 ## WP2: Environmental impact (owner: Jeson)
 
-- **WP2a, before any Part C run:** record whether each run's energy was measured by CodeCarbon or estimated by the fallback, plus the CodeCarbon version and component energies, in a sidecar `logs/energy_meta.jsonl`. `env_tracker.csv` keeps its agreed columns.
+- **WP2a, before any Part C run:** record whether each run's energy was measured by CodeCarbon or estimated by the fallback, plus the CodeCarbon version and component energies, in `env_tracker_meta.jsonl`. `env_tracker.csv` keeps its agreed columns.
 - **WP2b, `src/env_report.py`:**
   - Table 1 by stage and Table 2 by model.
   - Wasted-compute ratio, F1/kWh, F1/kgCO₂e, marginal carbon cost against the majority baseline.

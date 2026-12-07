@@ -6,8 +6,8 @@ Read-only: it adds no env_tracker.csv row.
 
     python -m src.aggregate_c1
 
-Writes results/C/informative/summary.csv (one row per model), runs.csv (one row per run) and
-figures/C_informative_macro_f1_by_condition.png.
+Writes results/C/informative/summary.csv (one row per model), runs.csv (one row per run),
+figures/C_informative_macro_f1_by_condition.png and per-condition confusion matrices.
 """
 
 import argparse
@@ -23,6 +23,7 @@ import pandas as pd  # noqa: E402
 
 from src import config  # noqa: E402
 from src.masks import CONDITIONS, MASKS_PATH, mask_fingerprint  # noqa: E402
+from src.metrics import plot_confusion_matrix  # noqa: E402
 
 RESULTS = config.RESULTS_DIR / "C" / "informative"
 FIGURE = config.FIGURES_DIR / "C_informative_macro_f1_by_condition.png"
@@ -55,6 +56,41 @@ def check_masks(runs: dict[str, list[dict]], masks_path: Path) -> list[str]:
     expected = mask_fingerprint(masks_path)
     return [f"{r.get('experiment_id', model)}: mask_sha256 {r.get('mask_sha256')!r} != committed {expected[:12]}…"
             for model, model_runs in runs.items() for r in model_runs if r.get("mask_sha256") != expected]
+
+
+def check_runs(runs: dict[str, list[dict]]) -> list[str]:
+    """Reject partial seed comparisons and incomplete condition blocks before writing a summary."""
+    problems = []
+    for model, model_runs in runs.items():
+        seeds = [r.get("seed") for r in model_runs]
+        if len(seeds) != len(config.SEEDS) or set(seeds) != set(config.SEEDS):
+            problems.append(f"{model}: expected seeds {list(config.SEEDS)} once each, got {seeds}")
+        for run in model_runs:
+            name = run.get("experiment_id", model)
+            for split in ("dev", "test"):
+                block = run.get(split, {})
+                if not isinstance(block, dict) or set(block) != set(CONDITIONS):
+                    problems.append(f"{name}: {split} must contain all five conditions")
+    return problems
+
+
+def median_run(runs: list[dict]) -> dict:
+    """Choose one seed by median five-condition validation score, never by test performance."""
+    scores = sorted(r["val_macro_f1"] for r in runs)
+    median = scores[(len(scores) - 1) // 2]
+    return min((r for r in runs if r["val_macro_f1"] == median), key=lambda r: r["seed"])
+
+
+def save_confusion_matrices(runs: dict[str, list[dict]], figures_dir: Path) -> None:
+    """Use the same validation-selected seed for all five test conditions of each model."""
+    for model, model_runs in runs.items():
+        chosen = median_run(model_runs)
+        for condition in CONDITIONS:
+            path = figures_dir / f"C_informative_{model}_{condition}_cm_test_median.png"
+            plot_confusion_matrix(
+                chosen["test"][condition], path,
+                title=f"{model} - {condition}\nseed {chosen['seed']}, median validation mean",
+            )
 
 
 def run_row(model: str, run: dict) -> dict:
@@ -142,21 +178,26 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--results-dir", type=Path, default=RESULTS)
     p.add_argument("--figure", type=Path, default=FIGURE)
+    p.add_argument("--cm-dir", type=Path, default=config.FIGURES_DIR)
     p.add_argument("--masks", type=Path, default=MASKS_PATH)
     args = p.parse_args()
 
     runs = load_runs(args.results_dir)
     if not runs:
         raise SystemExit(f"No Part C runs with per-condition test metrics under {args.results_dir}")
-    problems = check_masks(runs, args.masks)
+    problems = check_masks(runs, args.masks) + check_runs(runs)
     if problems:
-        raise SystemExit("Runs did not all use the committed masks:\n  " + "\n  ".join(problems))
+        raise SystemExit("Invalid Part C1 comparison:\n  " + "\n  ".join(problems))
 
     rows = pd.DataFrame([run_row(model, r) for model, model_runs in runs.items() for r in model_runs])
     summary = summarise(rows)
+    chosen = {model: median_run(model_runs) for model, model_runs in runs.items()}
+    summary["cm_seed"] = summary["model"].map(lambda m: chosen[m]["seed"])
+    summary["cm_selected_epoch"] = summary["model"].map(lambda m: chosen[m]["selected_epoch"])
     rows.to_csv(args.results_dir / "runs.csv", index=False)
     summary.to_csv(args.results_dir / "summary.csv", index=False)
     plot(summary, args.figure)
+    save_confusion_matrices(runs, args.cm_dir)
 
     print("Part C1 - test macro-F1 per condition (mean +/- sample std over seeds)")
     header = "  ".join(f"{c:>15s}" for c in [*CONDITIONS, "mean"])

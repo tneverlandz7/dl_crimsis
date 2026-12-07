@@ -166,10 +166,16 @@ The [per-seed table](../results/C/informative/runs.csv), [summary](../results/C/
 
 ### Checkpoint handoff
 
-The following files are from the best epoch of each variant's median-validation seed. They are generated under `checkpoints/` and shared separately from the Git results.
+The following files are recorded as the best epoch of each variant's median-validation seed. They were saved under `checkpoints/` by the original runs and must be shared separately from Git. During integration on 2026-12-07, the binaries were absent from this checkout and Drive availability was not independently verified. The hashes below are the original recorded values, not a fresh verification of downloaded files.
 
 | Checkpoint | Seed | Epoch | Mean validation macro-F1 | SHA-256 |
 |---|---:|---:|---:|---|
 | `C-inf-fusion-s0-final-01.pt` | 0 | 3 | 0.8179234036 | `3f81857eb70efef593a98d5d4177aed27e3548da1e903c526c98250804bcb088` |
 | `C-inf-fusion-moddrop-s0-final-01.pt` | 0 | 2 | 0.8259702803 | `569e7849489a7237ec8e2014148a0abd492f59e2d8e03d8043dcd01599a67c38` |
 | `C-inf-fusion-moddrop-noind-s0-final-01.pt` | 0 | 2 | 0.8187385500 | `f79ac47d0f4422c5b163046b9cb04d3301967efee8d54a5ebcb758bbabbfc770` |
+
+### Integrated review artifacts (2026-12-07)
+
+`python -m src.aggregate_c1` now produces all five test confusion matrices for each variant, using the same median-validation seed for all conditions. All three selected seeds are 0; their best epochs are 3, 2 and 2 respectively. `summary.csv` records these choices as `cm_seed` and `cm_selected_epoch`. The aggregation rejects missing or duplicate seeds and incomplete condition blocks before writing output.
+
+The integration preserves all recorded A/B/C tracker rows and refreshes `results/env/` and the five environmental figures from the combined ledger. These are summaries of the original measurements, with their recorded uncertainty; generating figures adds no training run. See [C1 handoff status](c1_handoff.md) for the review scope and remaining checkpoint delivery.
